@@ -939,3 +939,222 @@ When a job is deprovisioned you need to delete their metrics from the Pushgatewa
 ```
 curl -XDELETE http://localhost:9091/metrics/job/demo_batch_job
 ```
+
+## Lab 16.1 Configuring Alertmanager
+Create the `alertmanager.yml` configuration file
+```
+cat <<EOF >> ~/alertmanager.yml
+route:
+  group_by: ['alertname', 'job']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 3h
+  receiver: test-receiver
+EOF
+```
+* Groups by `alertname` and `job` labels
+* Waits for 30 seconds `group_wait` the sends a notification for all alerts in the group
+* Waits for 5 more minutes `group_interval`
+* Finally will notify again if alerts are still firing 3 hours later `repeat_interval`
+* `test-receiver` will be configured in further labs
+
+### Sending Notifications to a Webhook
+[Webhook config](https://prometheus.io/docs/alerting/configuration/#webhook_config) documentation.  
+We're going to write a webhook receiver in python:
+```
+mkdir ~/receiver && cd ~/receiver
+```
+Then create a file `webhook_receiver.py` with contents:
+```
+import json
+import sys
+from http.server import HTTPServer, BaseHTTPRequestHandler
+
+sys.stdout = sys.stderr
+
+def u_repr(obj):
+  if isinstance(obj, dict):
+    return '{' + ', '.join('%s: %s' % (u_repr(k), u_repr(v)) for k, v in obj.items()) + '}'
+  elif isinstance(obj, str):
+    return "u'%s'" % obj.replace("'", "\\'")
+  elif isinstance(obj, list):
+    return '[' + ', '.join(u_repr(i) for i in obj) + ']'
+  else:
+    return repr(obj)
+
+class AlertHandler(BaseHTTPRequestHandler):
+  def do_POST(self):
+    content_len = int(self.headers.get('Content-Length', 0))
+    data = json.loads(self.rfile.read(content_len))
+    print("Received %u %s alerts:" % (len(data["alerts"]), data["status"]))
+    print("\tGrouping labels:")
+    for k, v in data['groupLabels'].items():
+      print("\t\t%s = %s" % (k, u_repr(v)))
+      print("\tCommon labels:")
+    for k, v in data['commonLabels'].items():
+      print("\t\t%s = %s" % (k, u_repr(v)))
+      print("\tCommon annotations:")
+    for k, v in data['commonAnnotations'].items():
+      print("\t\t%s = %s" % (k, u_repr(v)))
+      print("\t\tAlert details:")
+    for idx, alert in enumerate(data['alerts']):
+      print("\t\t\tAlert %u:" % idx)
+      print("\t\t\t\tLabels: %s" % u_repr(alert['labels']))
+      print("\t\t\t\tAnnotations: %s" % u_repr(alert['annotations']))
+  
+    self.send_response(200)
+    self.end_headers()
+
+if __name__ == '__main__':
+  httpd = HTTPServer(('', 9595), AlertHandler)
+  print("Listening on port 9595...")
+  httpd.serve_forever()
+```
+Next we'll create a `Dockerfile`:
+```
+FROM docker.io/python:3.13
+WORKDIR /usr/src/webhook-receiver/
+COPY ./webhook_receiver.py .
+EXPOSE 9595
+CMD ["python","webhook_receiver.py"]
+```
+Build the image:
+```
+docker build -t webhook-receiver ,
+```
+Run the container from the image:
+```
+docker run -d --net lab --name webhook-receiver -h rcvr webhook-receiver
+```
+Finally we add the following config to the `alertmanager.yml`
+```
+cat <<EOF >> ~/alertmanager.yml
+receivers:
+- name: test-receiver
+  webhook_configs:
+  - url: http://rcvr:9595/
+EOF
+```
+## Lab 16.2 Starting Alertmanager
+```
+docker run -d --net lab --name alertmanager -h alertmanager \
+-p 9093:9093 -v ~/alertmanager.yml:/config/alertmanager.yml:ro \
+docker.io/prom/alertmanager:v0.28.1 \
+--config.file=/config/alertmanager.yml \
+--cluster.listen-address="" --log.level=debug
+```
+* The empty cluster address disables peer to peer gossip notifications
+  * **NOTE** in docker compose use
+    * `"--cluster.listen-address="` as a command
+* [http://localhost:9093/](http://localhost:9093/)
+
+## Lab 16.3 Configuring Alerting Rules
+* Setting up an alert on HTTP paths that have a `5xx` error rate > 50% of all requests
+```
+sum by(path, instance, job) (
+  rate(demo_api_request_duration_seconds_count{status=~"5..",job="demo"}[1m])
+)
+/
+sum by(path, instance, job) (
+  rate(demo_api_request_duration_seconds_count{job="demo"}[1m])
+)
+* 100
+```
+To tell prometheus to load alerting rules from `alerting_rules.yml`:
+```
+# Load rules once and periodically evaluate them according to the global 'evaluation_interval'.
+rule_files:
+  # - "first_rules.yml"
+  # - "second_rules.yml"
+  - alerting_rules.yml # Add this line
+```
+Create `alerting_rules.yml` in the same directory as `prometheus.yml`:
+```
+groups:
+- name: demo-service-alerts
+  rules:
+  - alert: Many5xxErrors
+    expr: |
+      sum by(path, instance, job) (
+        rate(demo_api_request_duration_seconds_count{status=~"5..",job="demo"}[1m])
+      )
+      /
+      sum by(path, instance, job) (
+        rate(demo_api_request_duration_seconds_count{job="demo"}[1m])
+      )
+      * 100 > 0.5
+    for: 30s
+    labels:
+      severity: critical
+    annotations:
+      description: "The 5xx error rate for path {{$labels.path}} on {{$labels.instance}} is {{$value}}%."
+```
+What does this rule do? It sends alerts for:
+* any `instance` and `path` label combinations
+* that have an error rate (5xx) of more tha 0.5% 
+* for **more** than 30 seconds
+* Attach a severity of `critical`
+  * This could be used to decide whether to route to a pager or not
+
+This `for` duration is quite short, more commonly you'd use 5 minutes `for: 5m`
+
+## Lab 16.4 Configuring Prometheus to Send Alerts to Alertmanager
+Configure prometheus to **send** alerts to Alertmanager we configure the address statically in the alerting section of the `prometheus.yml` file:
+```
+# Alertmanager configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+      - targets:
+        - alertmanager: 9093 # uncomment this line
+```
+* Go to [http://localhost:9090/alerts](http://localhost:9090/alerts) to verify the alerting rule has been picked up
+  * It will eventually show firing alerts entries 
+  * **NOTE** if the rules aren't showing bear in mind that the prometheus logs won't even mention it if your alert file is not being picked up so check it is accessible
+
+## Lab 16.5 Setting up Alertmanager in HA Mode
+* HA - High Availability
+Stop the existing Alertmanager, we'll create two instances of Alertmanager in cluster mode:
+* Alertmanager 1
+```
+docker run -d --net lab --name am-one -h am-one \
+  -p 9093:9093 -v ~/alertmanager.yml:/config/alertmanager.yml:ro \
+  docker.io/prom/alertmanager:v0.28.1 \
+  --config.file=/config/alertmanager.yml \
+  --cluster.listen-address="0.0.0.0:19093" \
+  --cluster.peer="am-two:29093"
+```
+* Alertmanager 2 
+```
+docker run -d --net lab --name am-two -h am-two \
+  -p 9094:9093 -v ~/alertmanager.yml:/config/alertmanager.yml:ro \
+  docker.io/prom/alertmanager:v0.28.1 \
+  --config.file=/config/alertmanager.yml \
+  --cluster.listen-address="0.0.0.0:29093" \
+  --cluster.peer="am-one:19093"
+```
+Each instance sets up the other as their cluster peer.
+
+Update `prometheus.yml` to add both Alertmanagers:
+```
+# Alertmanager configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+#          - alertmanager:9093
+          - am-one:9093
+          - am-two:9094 
+```
+The alerts should now be pushing to **both** Alertmanagers:
+* [http://localhost:9093](http://localhost:9093)
+* [http://localhost:9094](http://localhost:9094)
+* **NOTE** if running in docker compose then the port is `am-two:9093`  
+
+## Lab 18.1 Configure an Example Recording Rule
+
+## Lab 19.1 Scaling via Hierarchical Federation
+
+## Lab 21.1 Setting up Cortex-Based Remote Storage
+
+## Lab 21.2 Setting Up Remote Storage via Thanos

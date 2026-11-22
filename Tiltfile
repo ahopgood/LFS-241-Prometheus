@@ -46,5 +46,7 @@ ca_docker_build(
 
 docker_build('cpu-exporter', 'cpu-exporter')
 
+docker_build('webhook-receiver', 'receiver')
+
 docker_compose("./docker-compose.yml")
 
