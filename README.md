@@ -1152,6 +1152,42 @@ The alerts should now be pushing to **both** Alertmanagers:
 * **NOTE** if running in docker compose then the port is `am-two:9093`  
 
 ## Lab 18.1 Configure an Example Recording Rule
+Our example expensive query will be
+```
+sum by(job) (rate(demo_api_request_duration_seconds_count[5m]))
+```
+We'll give our recorded rule the name `job:demo_api_request_duration_seconds_count:rate5m`
+* Create a file called `recording_rules.yml` in the same directory as our `prometheus.yml` file:
+```
+cat <<EOF >> ~/prometheus/recording_rules.yml
+groups:
+- name: demo-service
+  rules:
+  - record: job:demo_api_request_duration_seconds_count:rate5m
+    expr: |
+      sum by(job) (rate(demo_api_request_duration_seconds_count[5m]))
+EOF
+```
+* Update the `prometheus.yml` file to tell it to use our recording rules:
+```
+# Load rules once and periodically evaluate them according to the global
+'evaluation_interval'.
+rule_files:
+  # - "first_rules.yml"
+  # - "second_rules.yml"
+  - alerting_rules.yml
+  - recording_rules.yml # Add this line
+```
+You can now query:
+```
+job:demo_api_request_duration_seconds_count:rate5m
+```
+And it should return the same results as
+```
+sum by(job) (rate(demo_api_request_duration_seconds_count[5m]))
+```
+* **NOTE** that a recording rule will only show data created since they were configured
+* They will **not** backfill historical data
 
 ## Lab 19.1 Scaling via Hierarchical Federation
 
