@@ -178,6 +178,47 @@ services:
     networks:
       - lab
 
+
+# Federation example
+
+  prometheus-a:
+    image: docker.io/prom/prometheus:v3.2.1
+    container_name: prometheus-a
+    hostname: prom-a
+    ports:
+      - 39091:9090
+    volumes:
+      - ./prom-fed/prometheus-cluster-a.yml:/etc/prometheus/prometheus.yml
+      - ./prom-fed/recording_rules.yml:/etc/prometheus/recording_rules.yml
+      - ./targets.yml:/etc/prometheus/targets.yml
+    networks:
+      - lab
+
+  prometheus-b:
+    image: docker.io/prom/prometheus:v3.2.1
+    container_name: prometheus-b
+    hostname: prom-b
+    ports:
+      - 39092:9090
+    volumes:
+      - ./prom-fed/prometheus-cluster-b.yml:/etc/prometheus/prometheus.yml
+      - ./prom-fed/recording_rules.yml:/etc/prometheus/recording_rules.yml
+    networks:
+      - lab
+
+  prometheus-global:
+    image: docker.io/prom/prometheus:v3.2.1
+    container_name: prometheus-global
+    hostname: prometheus-gloab
+    ports:
+      - 39090:9090
+    volumes:
+      - ./prom-fed/prometheus-global.yml:/etc/prometheus/prometheus.yml
+#      - ./prom-fed/recording_rules.yml:/etc/prometheus/recording_rules.yml
+    networks:
+      - lab
+
+
 networks:
   lab:
     driver: bridge

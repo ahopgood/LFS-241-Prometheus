@@ -1190,6 +1190,92 @@ sum by(job) (rate(demo_api_request_duration_seconds_count[5m]))
 * They will **not** backfill historical data
 
 ## Lab 19.1 Scaling via Hierarchical Federation
+We're going to spin up federated prometheus:
+* Two local prometheus instances
+  * With three demo services each
+  * Recording rules are used to create pre-job aggregated metrics
+* A third prometheus instance using federation to pull in aggregated metrics via the `/federate` endpoint
+
+Create a directory for our example
+```
+mkdir ~/prom-fed && cd ~/prom-fed
+```
+Two prometheus configuration files called `prometheus-cluster-a.yml` and `prometheus-cluster-b.yml` with the same config, replace `<cluster-name>` with `a` and `b` respectively:
+```
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+  external_labels:
+    cluster: <cluster-name>
+rule_files:
+  - recording_rules.yml
+
+scrape_configs:
+  - job_name: 'demo'
+    static_configs:
+      - targets:
+      - 'd1:8080'
+      - 'd2:8080'
+      - 'd3:8080'
+```
+Both instances will be monitoring the same demo service although in practice they will be different services/clusters
+
+Create a copy of the `recording_rules.yml` file from our previous lab
+```
+cat <<EOF >> ~/prom-fed/recording_rules.yml
+groups:
+- name: demo-service
+  rules:
+    - record: job:demo_api_request_duration_seconds_count:rate5m
+      expr: |
+        sum by(job) (rate(demo_api_request_duration_seconds_count[5m]))
+EOF
+```
+Spin up both prometheus servers with their config:
+```
+docker run -d --name prom-a -h prom-a --net lab \
+-v ~/prom-fed/prometheus-cluster-a.yml:/etc/prometheus/prometheus.yml \
+-v ~/prom-fed/recording_rules.yml:/etc/prometheus/recording_rules.yml \
+docker.io/prom/prometheus:v3.2.1
+```
+and 
+```
+docker run -d --name prom-b -h prom-b --net lab \
+-v ~/prom-fed/prometheus-cluster-b.yml:/etc/prometheus/prometheus.yml \
+-v ~/prom-fed/recording_rules.yml:/etc/prometheus/recording_rules.yml \
+docker.io/prom/prometheus:v3.2.1
+```
+
+Create a `prometheus-global.yml` file for our federated server:
+```
+cat <<EOF >> ~/prom-fed/prometheus-global.yml
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+scrape_configs:
+  - job_name: 'federate'
+    honor_labels: true
+    metrics_path: '/federate'
+    params:
+      'match[]':
+        - '{__name__=~"job:.*"}'
+    static_configs:
+      - targets:
+        - 'prom-a:9090'
+        - 'prom-b:9090'
+EOF    
+```
+* The `honor_labels: true` scrape option, this prevents the `job` and `instance` labels from the lower-level prometheus servers being overwritten
+
+Start the global prometheus server
+```
+docker run -d -p 39090:9090 --name prom-g -h prom-g --net lab \
+-v ~/prom-fed/prometheus-global.yml:/etc/prometheus/prometheus.yml \
+docker.io/prom/prometheus:v3.2.1
+```
+You can view the global prometheus server at [http://localhost:39090](http://localhost:39090):
+* `job:demo_api_request_duration_seconds_count:rate5m` is the metric to query for
+* You can verify each cluster is reporting via the `cluser` label we added to the series data
 
 ## Lab 21.1 Setting up Cortex-Based Remote Storage
 
