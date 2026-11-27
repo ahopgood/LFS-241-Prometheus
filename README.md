@@ -1278,5 +1278,85 @@ You can view the global prometheus server at [http://localhost:39090](http://loc
 * You can verify each cluster is reporting via the `cluser` label we added to the series data
 
 ## Lab 21.1 Setting up Cortex-Based Remote Storage
+We're going to follow the Cortex [getting started guide](https://cortexmetrics.io/docs/getting-started/) to run in _single process mode_.  
+To run in scalable mode consult the [Cortex documentation](https://cortexmetrics.io/docs/).  
+Clone the Cortex project:
+```
+git clone --depth=1 https://github.com/cortexproject/cortex.git
+cd ~/cortex/docs/getting-started
+```
+Start seaweed to emulate S3 storage:
+```
+docker compose up seaweedfs -d --wait
+```
+Create a bucket in seaweed
+```
+for bucket in cortex-blocks cortex-ruler cortex-alertmanager; do
+  curl --aws-sigv4 "aws:amz:local:seaweedfs" --user "any:any" -X PUT http://localhost:8333/$bucket
+done
+```
+Start Cortex
+```
+docker compose up cortex -d --wait
+```
+
+Next add to your `prometheus.yml` the following remote read/write sections
+```
+cat <<EOF >> ~/prometheus/prometheus.yml
+remote_read:
+  - url: http://$(hostname -i):9009/api/prom/api/v1/read
+    headers:
+      X-Scope-OrgID: "cortex"
+  - url: http://$(hostname -i):9009/api/prom/api/v1/read
+    headers:
+      X-Scope-OrgID: "tenant-a"
+  - url: http://$(hostname -i):9009/api/prom/api/v1/read
+    headers:
+      X-Scope-OrgID: "tenant-b"
+  - url: http://$(hostname -i):9009/api/prom/api/v1/read
+    headers:
+      X-Scope-OrgID: "tenant-c"
+  - url: http://$(hostname -i):9009/api/prom/api/v1/read
+    headers:
+      X-Scope-OrgID: "tenant-d" 
+
+remote_write:
+  - url: http://$(hostname -i):9009/api/v1/push
+    headers:
+      X-Scope-OrgID: "cortex"
+  - url: http://$(hostname -i):9009/api/v1/push
+    headers:
+      X-Scope-OrgID: "tenant-a"
+  - url: http://$(hostname -i):9009/api/v1/push
+    headers:
+      X-Scope-OrgID: "tenant-b"
+  - url: http://$(hostname -i):9009/api/v1/push
+    headers:
+      X-Scope-OrgID: "tenant-c"
+  - url: http://$(hostname -i):9009/api/v1/push
+    headers:
+      X-Scope-OrgID: "tenant-d"
+```
+Restart prometheus to pick up the Cortex config:
+```
+
+```
+Now remove prometheus and restart, you should see the data from earlier has continued to persist
+```
+docker rm -f prometheus
+docker run -d -p 9090:9090 --name prometheus -h prometheus --net lab -v
+~/prometheus/:/etc/prometheus/ docker.io/prom/prometheus:v3.2.1
+```
+Once done delete the configuration blocks from `prometheus.yml` and move back to your home directory
+**NOTE** Cortex only persists metrics every 2 hours so if it restarts you'll lose data.
+* Setting `blocks_storage: tsdb: block_ranges_period: [5m]` can be used to test 
+
+### Troubleshooting
+```
+msg="push refused" err="rpc error: code = Code(400) desc = series has too many labels (actual: 33, limit: 30) series
+```
+* Update `cortex-values.yml` 
+  * `limits: max_label_names_per_series: 100`
+
 
 ## Lab 21.2 Setting Up Remote Storage via Thanos

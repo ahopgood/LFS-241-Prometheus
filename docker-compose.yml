@@ -128,19 +128,19 @@ services:
     networks:
       - lab
 
-#  alertmanager:
-#    image: docker.io/prom/alertmanager:v0.28.1
-#    hostname: alertmanager
-#    ports:
-#      - 9093:9093
-#    volumes:
-#      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-#    command:
-#      - "--config.file=/etc/alertmanager/alertmanager.yml"
-#      - "--cluster.listen-address="
-#      - "--log.level=debug"
-#    networks:
-#      - lab
+  alertmanager:
+    image: docker.io/prom/alertmanager:v0.28.1
+    hostname: alertmanager
+    ports:
+      - 9093:9093
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--cluster.listen-address="
+      - "--log.level=debug"
+    networks:
+      - lab
 
   webhook-receiver:
     hostname: rcvr
@@ -149,6 +149,7 @@ services:
       - lab
 
   am-one:
+    profiles: [HA]
     image: docker.io/prom/alertmanager:v0.28.1
     hostname: am-one
     ports:
@@ -164,6 +165,7 @@ services:
       - lab
 
   am-two:
+    profiles: [HA]
     image: docker.io/prom/alertmanager:v0.28.1
     hostname: am-two
     ports:
@@ -180,8 +182,8 @@ services:
 
 
 # Federation example
-
   prometheus-a:
+    profiles: [federated]
     image: docker.io/prom/prometheus:v3.2.1
     container_name: prometheus-a
     hostname: prom-a
@@ -195,6 +197,7 @@ services:
       - lab
 
   prometheus-b:
+    profiles: [federated]
     image: docker.io/prom/prometheus:v3.2.1
     container_name: prometheus-b
     hostname: prom-b
@@ -207,6 +210,7 @@ services:
       - lab
 
   prometheus-global:
+    profiles: [federated]
     image: docker.io/prom/prometheus:v3.2.1
     container_name: prometheus-global
     hostname: prometheus-gloab
@@ -218,6 +222,44 @@ services:
     networks:
       - lab
 
+# Remote storage examples
+  seaweedfs:
+    image: chrislusf/seaweedfs:3.67
+    command:
+      - server
+      - -s3
+      - -s3.config=/workspace/seaweedfs-config.json
+    ports:
+      - "8333:8333"
+    post_start:
+      - command:  /seaweedfs-init.sh
+    volumes:
+      - ./tmp/cortex/docs/getting-started/seaweedfs-config.json:/workspace/seaweedfs-config.json:ro
+      - ./tmp/cortex/docs/getting-started/seaweedfs-init.sh:/seaweedfs-init.sh:ro
+    healthcheck:
+      test: wget -qO- http://127.0.0.1:8333/status
+      interval: 10s
+      timeout: 10s
+      retries: 3
+
+  cortex:
+    image: quay.io/cortexproject/cortex:v1.22.0
+    command:
+      - -config.file=/config/cortex-config.yaml
+    volumes:
+      - ./cortex-config.yaml:/config/cortex-config.yaml:ro
+      - ./tmp/cortex/docs/getting-started/runtime-config.yaml:/config/runtime-config.yaml:ro
+    ports:
+      - "9009:9009"
+    depends_on:
+      - seaweedfs
+#    cortex's image is distroless and doesn't have wget so the healthcheck won't work
+#    healthcheck:
+#      test: wget -qO- http://127.0.0.1:9009/ready
+#      interval: 10s
+#      timeout: 10s
+#      retries: 3
+    restart: on-failure
 
 networks:
   lab:

@@ -9,9 +9,9 @@ alerting:
   alertmanagers:
     - static_configs:
         - targets:
-#          - alertmanager:9093
-          - am-one:9093
-          - am-two:9093
+          - alertmanager:9093
+#          - am-one:9093
+#          - am-two:9093
 
 # Load rules once and periodically evaluate them according to the global 'evaluation_interval'.
 rule_files:
@@ -95,3 +95,38 @@ scrape_configs:
     honor_labels: true
     static_configs:
       - targets: ['pushgateway:9091']
+
+remote_read:
+#  - url: http://$(hostname -i):9009/api/prom/api/v1/read
+  - url: http://host.docker.internal:9009/api/prom/api/v1/read
+    headers:
+      X-Scope-OrgID: "cortex"
+  - url: http://host.docker.internal:9009/api/prom/api/v1/read
+    headers:
+      X-Scope-OrgID: "tenant-a"
+  - url: http://host.docker.internal:9009/api/prom/api/v1/read
+    headers:
+      X-Scope-OrgID: "tenant-b"
+  - url: http://host.docker.internal:9009/api/prom/api/v1/read
+    headers:
+      X-Scope-OrgID: "tenant-c"
+  - url: http://host.docker.internal:9009/api/prom/api/v1/read
+    headers:
+      X-Scope-OrgID: "tenant-d"
+
+remote_write:
+  - url: http://host.docker.internal:9009/api/v1/push
+    headers:
+      X-Scope-OrgID: "cortex"
+  - url: http://host.docker.internal:9009/api/v1/push
+    headers:
+      X-Scope-OrgID: "tenant-a"
+  - url: http://host.docker.internal:9009/api/v1/push
+    headers:
+      X-Scope-OrgID: "tenant-b"
+  - url: http://host.docker.internal:9009/api/v1/push
+    headers:
+      X-Scope-OrgID: "tenant-c"
+  - url: http://host.docker.internal:9009/api/v1/push
+    headers:
+      X-Scope-OrgID: "tenant-d"

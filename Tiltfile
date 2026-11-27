@@ -48,5 +48,17 @@ docker_build('cpu-exporter', 'cpu-exporter')
 
 docker_build('webhook-receiver', 'receiver')
 
+git_checkout('https://github.com/cortexproject/cortex.git', './tmp/cortex')
+
+# Available profiles:
+# HA - high availability alert managers
+# federation - multiple prometheus instances federated
 docker_compose("./docker-compose.yml")
 
+
+dc_resource('seaweedfs')
+
+local_resource(name='create-bucket', cmd="""
+  for bucket in cortex-blocks cortex-ruler cortex-alertmanager; do
+    curl --aws-sigv4 "aws:amz:local:seaweedfs" --user "any:any" -X PUT http://localhost:8333/$bucket
+  done""", resource_deps=['seaweedfs'])
