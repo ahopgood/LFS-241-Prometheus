@@ -5,7 +5,12 @@ services:
     hostname: prometheus
     ports:
       - 9091:9090
+    command:
+      - '--storage.tsdb.min-block-duration=2h' # disable data compaction for Thanos
+      - '--storage.tsdb.max-block-duration=2h' # disable data compaction for Thanos
+      - '--config.file=/etc/prometheus/prometheus.yml'
     volumes:
+      - prometheus-data:/prometheus
       - ./prometheus.yml:/etc/prometheus/prometheus.yml
       - ./alerting_rules.yml:/etc/prometheus/alerting_rules.yml
       - ./recording_rules.yml:/etc/prometheus/recording_rules.yml
@@ -241,26 +246,71 @@ services:
       interval: 10s
       timeout: 10s
       retries: 3
+#
+#  cortex:
+#    image: quay.io/cortexproject/cortex:v1.22.0
+#    command:
+#      - -config.file=/config/cortex-config.yaml
+#    volumes:
+#      - ./cortex-config.yaml:/config/cortex-config.yaml:ro
+#      - ./tmp/cortex/docs/getting-started/runtime-config.yaml:/config/runtime-config.yaml:ro
+#    ports:
+#      - "9009:9009"
+#    depends_on:
+#      - seaweedfs
+##    cortex's image is distroless and doesn't have wget so the healthcheck won't work
+##    healthcheck:
+##      test: wget -qO- http://127.0.0.1:9009/ready
+##      interval: 10s
+##      timeout: 10s
+##      retries: 3
+#    restart: on-failure
 
-  cortex:
-    image: quay.io/cortexproject/cortex:v1.22.0
-    command:
-      - -config.file=/config/cortex-config.yaml
+# Remote storage examples - Thanos
+
+#  minio:
+#    image: docker.io/minio/minio:RELEASE.2025-04-08T15-41-24Z
+#    hostname: minio
+#    ports:
+#      - "9000:9000"
+#      - "9001:9001"
+#    command:
+#      - "server"
+#      - "/data"
+#      - '--console-address ":9001"'
+#    networks:
+#        - lab
+
+  thanos-sidecar:
+    hostname: thanos-sidecar
+    image: docker.io/thanosio/thanos:v0.38.0
+    user: "65534:65534"
     volumes:
-      - ./cortex-config.yaml:/config/cortex-config.yaml:ro
-      - ./tmp/cortex/docs/getting-started/runtime-config.yaml:/config/runtime-config.yaml:ro
+      - ./bucket.yml:/config/bucket.yml
+      - prometheus-data:/prometheus
+    command:
+      - "sidecar"
+      - "--tsdb.path=/prometheus/data"
+      - "--objstore.config-file=/config/bucket.yml"
+      - "--prometheus.url=http://prometheus:9090"
+    networks:
+        - lab
+
+  thanos-query:
+    hostname: thanos-query
+    image: docker.io/thanosio/thanos:v0.38.0
+    command:
+      - "query"
+      - "--endpoint"
+      - "thanos-sidecar:10901"
     ports:
-      - "9009:9009"
-    depends_on:
-      - seaweedfs
-#    cortex's image is distroless and doesn't have wget so the healthcheck won't work
-#    healthcheck:
-#      test: wget -qO- http://127.0.0.1:9009/ready
-#      interval: 10s
-#      timeout: 10s
-#      retries: 3
-    restart: on-failure
+      - "10902:10902"
+    networks:
+        - lab
 
 networks:
   lab:
     driver: bridge
+
+volumes:
+  prometheus-data:

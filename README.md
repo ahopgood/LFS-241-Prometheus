@@ -1360,3 +1360,76 @@ msg="push refused" err="rpc error: code = Code(400) desc = series has too many l
 
 
 ## Lab 21.2 Setting Up Remote Storage via Thanos
+We'll setup [Thanos](https://thanos.io/tip/thanos/getting-started.md) to ship data to [MinIO](https://github.com/minio/minio) an S3-compatible object storage system.  
+
+Thanos needs to tag which blocks come from which prometheus server so we'll use **external labels** in `prometheus.yaml`:
+```
+global:
+  external_labels:
+    prometheus: main
+```
+The TSDB data directory will also need to be shared with Thanos and disable background compaction:
+```
+docker volume create prometheus-data
+
+docker run -d -p 9090:9090 --name prometheus -h prometheus --net lab \
+  -v ~/prometheus/:/etc/prometheus/ \
+  -v prometheus-data:/prometheus \
+  docker.io/prom/prometheus:v3.2.1 \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.min-block-duration=2h \
+  --storage.tsdb.max-block-duration=2h
+```
+We'll also start a MinIO service:
+```
+docker run -d -p 9000:9000 -p 9001:9001 --name minio -h minio --net lab \
+docker.io/minio/minio:RELEASE.2025-04-08T15-41-24Z \
+server /data --console-address ":9001"
+```
+**NOTE** that the minio image got pulled two months ago (Sept 2026) so you may have move luck using seaweedfs instead
+
+[http://localhost:9001/buckets](http://localhost:9001/buckets) will bring up the minio buckets user interface:
+* `Create Bucket +` > Add name `thanos`, leave all other options as defaults
+
+Create a file called `bucket.yml` for your S3 config for Thanos to use:
+```
+cat <<EOF >> ~/bucket.yml
+type: S3
+config:
+  bucket: "thanos"
+  endpoint: "minio:9000"
+  access_key: "minioadmin"
+  insecure: true
+  secret_key: "minioadmin"
+EOF
+```
+
+Setup the Thanos sidecar:
+```
+docker run -d --name thanos-sidecar -h thanos-sidecar \
+  --net lab --user 65534:65534 \
+  -v ~/bucket.yml:/config/bucket.yml -v prometheus-data:/prometheus \
+  docker.io/thanosio/thanos:v0.38.0 sidecar \
+  --tsdb.path=/prometheus/data \
+  --objstore.config-file=/config/bucket.yml \
+  --prometheus.url=http://prometheus:9090
+```
+
+The sidecar exposes a gRPC Store API allowing you to query the metric data stored in Prometheus with the Thanos Query component:
+```
+docker run -d -p 10902:10902 --name thanos-query -h thanos-query \
+  --net lab docker.io/thanosio/thanos:v0.38.0 query \
+  --endpoint thanos-sidecar:10901
+```
+You can view the web interface of the Thanos Query [http://localhost:10902](http://localhost:10902) and can confirm it shows the same data as prometheus:
+```
+demo_api_request_duration_seconds_count
+```
+* You _should_ see the `prometheus="main"` label in the data series
+Eventually you should see after a couple of hours, Thanos printing lines like this:
+```
+ts=2025-04-11T20:32:16.226440512Z caller=shipper.go:372 level=info msg="upload
+new block" id=01JRK8TW99VS8HXCC3FNPSR6T3
+```
+Which shows it uploading TSDB blocks to minio
+

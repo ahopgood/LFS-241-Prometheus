@@ -56,9 +56,14 @@ git_checkout('https://github.com/cortexproject/cortex.git', './tmp/cortex')
 docker_compose("./docker-compose.yml")
 
 
-dc_resource('seaweedfs')
+#dc_resource('seaweedfs')
 
-local_resource(name='create-bucket', cmd="""
-  for bucket in cortex-blocks cortex-ruler cortex-alertmanager; do
-    curl --aws-sigv4 "aws:amz:local:seaweedfs" --user "any:any" -X PUT http://localhost:8333/$bucket
-  done""", resource_deps=['seaweedfs'])
+#local_resource(name='create-bucket', cmd="""
+#  for bucket in cortex-blocks cortex-ruler cortex-alertmanager; do
+#    curl --aws-sigv4 "aws:amz:local:seaweedfs" --user "any:any" -X PUT http://localhost:8333/$bucket
+#  done""", resource_deps=['seaweedfs'])
+
+#local_resource(name='create-thanos-bucket', cmd="""
+#  for bucket in thanos; do
+#    curl --aws-sigv4 "aws:amz:local:seaweedfs" --user "any:any" -X PUT http://localhost:8333/$bucket
+#  done""", resource_deps=['seaweedfs'])

@@ -1,0 +1,8 @@
+# thanos bucket config
+type: s3
+config:
+  bucket: "thanos"
+  endpoint: "seaweedfs:8333"
+  access_key: "minioadmin"
+  insecure: true
+  secret_key: "minioadmin"
