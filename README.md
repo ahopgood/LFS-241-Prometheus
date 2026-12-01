@@ -1433,3 +1433,156 @@ new block" id=01JRK8TW99VS8HXCC3FNPSR6T3
 ```
 Which shows it uploading TSDB blocks to minio
 
+## Lab 23.1 - Logging
+Prometheus logs to standard error (stderr).  
+Modify the `prometheus.yml` file with `invalid_key: invalid_value` and you'll see an error on standard out.  
+* `--log.level=debug` flag can be enabled for more granular logging
+
+## 23.2 - Profiling a Prometheus Server
+Go blog post about profiling: [https://blog.golang.org/profiling-go-programs](https://blog.golang.org/profiling-go-programs)
+
+The prometheus server, alertmanager and other components are written in Go and include debugging and profiling HTTP endpoints under `/debug/pprof`.  
+* `/debug/pprof/profile` - returns binary information on where Prometheus spends most of its CPU time, not useful for manual inspection
+* `/debug/pprof/heap` - where Prometheus allocates the most memory, useful to track down memory leaks
+* `/debug/pprof/goroutine?debug=2` - show what all goroutines are doing and if they are blocked
+
+You can look at these endpoints manually or use `go tool pprof` to analyse them:
+```
+docker run -it --name profiler --net lab docker.io/golang:1.24 bash
+```
+  * `docker run -it --name profiler --net lfs-241-prometheus_lab docker.io/golang:1.24 bash` for docker-compose in this project
+The next commands will require Graphviz so we'll install that next in the running container
+```
+apt update && apt install -y graphviz
+```
+Now we can collect a CPU profile from a running prometheus server, it will wait 30 seconds to gather the data:
+```
+go tool pprof http://prometheus:9090/debug/pprof/profile
+```
+Then a special `pprof` profiling shell will open, we can save the profile to an image;
+```
+svg
+```
+We'll then copy this out of the container:
+```
+docker cp profiler:/go/profile001.svg .
+```
+Or if running pprof locally you can point it to the same prometheus endpoint and run `web` to open it in a browser
+
+You should see a diagram like this:
+![profile001.svg](profile001.svg)
+
+* Boxes form a call graph between functions
+* The bigger boxes indicate more CPU time spent in that function
+* A per-box percentage of time spent
+
+To do a memory profile analysis we do the same but with a different URL:
+```
+go tool pprof http://prometheus:9090/debug/pprof/heap
+```
+
+## Lab 24.1 - Setting up a Kubernetes Cluster 
+Stop all containers from previous labs
+```
+docker stop $(docker ps -q)
+```
+Working on Ubuntu 24.04, see [Kubernetes installation instructions](https://kubernetes.io/docs/setup/) for other OSes
+Kubelet fails if there is swap enabled on a node, override the requirement via `--fail-swap-on=false` or disable swap:
+```
+sudo swapoff -a
+```
+Docker's containerd has a docker appropriate config at `/etc/containerd/config.toml` which we'll need to update for k8s:
+Back up old config
+```
+sudo mv /etc/containerd/config.toml /etc/containerd/config.docker
+```
+generate default config
+```
+sudo containerd config default | sudo tee /etc/containerd/config.toml
+```
+Modify the file settings for k8s
+```
+sudo sed -i -e 's/SystemdCgroup = false/SystemdCgroup = true/' \
+  /etc/containerd/config.toml
+sudo sed -i -e 's/pause:3.8/pause:3.10/' /etc/containerd/config.toml
+```
+Restart containerd
+```
+sudo systemctl restart containerd
+```
+Install kubelet, `kubeadm`, `kubectl`
+```
+curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.32/deb/Release.key \
+  | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
+
+echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg]
+https://pkgs.k8s.io/core:/stable:/v1.32/deb/ /' | \
+  sudo tee /etc/apt/sources.list.d/kubernetes.list
+
+sudo apt update
+
+sudo apt install -y kubeadm kubelet kubectl
+```
+We can now use `kubeadm` with the `--cri-socket=unix:///run/containerd/containerd.sock` argument to initialise a cluster with containerd as the runtime:
+```
+sudo kubeadm init --cri-socket=unix:///run/containerd/containerd.sock
+```
+Kubeadm creates a kubeconfig file during initialisation and puts it in `/etc/kubernetes` as `admin.conf`
+
+Copy `admin.conf` to a new `.kube` directory in your home directory and change ownership:
+```
+mkdir -p $HOME/.kube
+sudo cp -i /etc/kubernetes/admin.conf $HOME/.kube/config
+sudo chown $(id -u):$(id -g) $HOME/.kube/config
+```
+Your user will have full administrator-level access to the k8s cluster.  
+We're running a single-node cluster so we need to allow running user pods on the same node ass the k8s control plane:
+```
+kubectl taint nodes --all node-role.kubernetes.io/control-plane
+```
+Install a pod networking plugin on the cluster ([cilium](https://cilium.io/) in this case) so pods can talk to each other:
+```
+CILIUM_CLI_VERSION=$(curl -s https://raw.githubusercontent.com/cilium/cilium-cli/main/stable.txt)
+CLI_ARCH=amd64
+
+curl -L --fail --remote-name-all
+https://github.com/cilium/cilium-cli/releases/download/${CILIUM_CLI_VERSION}/cilium-linux-${CLI_ARCH}.tar.gz
+
+sudo tar xzvfC cilium-linux-${CLI_ARCH}.tar.gz /usr/local/bin
+
+rm cilium-linux-${CLI_ARCH}.tar.gz
+
+cilium install
+```
+List the nodes of the Kubernetes cluster:
+```
+kubectl get nodes
+```
+You should see a ready state after a few minutes.  
+To save resources we're going to scale down the number of CoreDNS pods:
+```
+kubectl -n kube-system scale deployment coredns --replicas 1
+```
+
+## Lab 24.2 - Setting Up Prometheus on Kubernetes
+Prometheus needs to be granted permissions to perform service discovery and to scrape kubernete's own service endpoints.  
+We'll do this with a very permissive authorization policy:
+```
+kubectl create clusterrolebinding permissive-binding \
+  --clusterrole=cluster-admin \
+  --user=admin \
+  --user=kubelet \
+  --group=system:serviceaccounts
+```
+
+## Lab 24.3 - 
+
+## Lab 24.4 - 
+
+## Lab 24.5 - 
+
+## Lab 24.6 -
+
+## Lab 24.7 -
+
+## Lab 24.8 - 
