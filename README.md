@@ -1574,15 +1574,69 @@ kubectl create clusterrolebinding permissive-binding \
   --user=kubelet \
   --group=system:serviceaccounts
 ```
+The LFS241 github repo has manifests prepared for us:
+```
+git clone --depth=1 https://github.com/lftraining/LFS241.git
+```
+Change into the repository:
+```
+cd ~/LFS241/prometheus-k8s-files
+```
+We need to store the prometheus configuration file in a `ConfigMap` called `prometheus-config`, (in cases where there may be credentials used then a k8s `Secret` should be used instead):
+```
+kubectl apply -f prometheus-config.yml
+```
+* This performs relabelling of kubernetes metrics
+* Imports the k8s certificate authority file so the API server can be scraped
+* Add the bearer token from the service account secret so service discovery can be performed
+* Does the same for kubelet, with `insecure_skip_verify` for self-signed certs
+* Scraped the kubelet's built-in cAdvisor
+* Sets up the service endpoint scraping with relabelling
+  * Only scrapes services with the `prometheus.io/scrape: "true"` annotation
 
-## Lab 24.3 - 
+Next we create a prometheus deployment:
+```
+kubectl apply -f prometheus-deployment.yml
+```
+The server should be available at [http://localhost:30000](http://localhost:30000)
 
-## Lab 24.4 - 
+We'll run three versions of demo service to gather metrics.  
+Prior we built demo service in the `moby` namespace of containerd, now we need it to exist in containerd's `k8s.io` namespace.  
+* `docker iamge save` will export the image as a tar archived
+* `ctr -n k8s.io image import` will import the image via containerd's CLI
+```
+docker image save prometheus-demo-service:latest -o prom-demo-svc.tar
+sudo ctr -n k8s.io image import prom-demo-svc.tar \
+  --base-name prometheus-demo-service:latest
+```
+Now we can apply the demo manifest in k8s:
+```
+kubectl apply -f demo-service.yml
+```
+Verify the prometheus server **and** the three instances of the demo are up:
+```
+kubectl get pods
+```
 
-## Lab 24.5 - 
+## Lab 24.3 - Monitoring Kubernetes Components with Prometheus
+* View the prometheus dashboard [http://localhost:30000](http://localhost:30000)
+* Service discovery should have picked up targets for:
+  * `kubelet` - monitors the health of Kubelets themselves (we only have one)
+  * `kubelet-cadvisor` - monitors the built-in cAdvisor endpoint of the kubelets
+    * Exposes per-container resource usage metrics
+  * `kubernetes-apiserver` - monitors the health of the Kubernetes API server instances (we only have one)
+  * Endpoints for services that have the annotation `prometheus.io/scrape: true` set:
+    * `demo-service` - our demo service
+    * `kube-dns` - the Kubernetes DNS server, this comes with the annotation by default
+    * `prometheus` - this is prometheus monitoring itself
+    * `cilium-envoy` - the Cilium container networking interface (CNI) plugin
 
-## Lab 24.6 -
+## Lab 24.4 -  Exploring Container Resource Usage Metrics
 
-## Lab 24.7 -
+## Lab 24.5 - Exploring Kubernetes API Server Metrics
 
-## Lab 24.8 - 
+## Lab 24.6 - Querying Service Metrics
+
+## Lab 24.7 - Kubernetes Deployment Object Metrics
+
+## Lab 24.8 - Kubernetes Autoscaling on Custom Metrics
