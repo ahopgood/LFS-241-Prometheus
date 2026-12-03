@@ -1,3 +1,5 @@
+load('ext://git_resource', 'git_checkout')
+
 k8s_yaml('roles.yaml')
 
 k8s_yaml('../tmp/prometheus-k8s-files/prometheus-config.yml')
@@ -41,3 +43,28 @@ def ca_docker_build(ref, context, dockerfile_contents=None, **kwargs):
 ca_docker_build('prometheus-demo-service', '../tmp/demo-service-source/')
 
 k8s_yaml('../tmp/prometheus-k8s-files/demo-service.yml')
+
+git_checkout('https://github.com/kubernetes/kube-state-metrics#tags/v2.15.0', './tmp/kube-state-metrics')
+
+# Patch the rendered manifests in memory so the upstream checkout stays untouched
+# Adds the prometheus.io/scrape = "true" annotation
+def add_scrape_annotation(yaml_blob, kind, name):
+    objects = decode_yaml_stream(yaml_blob)
+    for o in objects:
+        if o['kind'] == kind and o['metadata']['name'] == name:
+            annotations = o['metadata'].get('annotations') or {}
+            annotations['prometheus.io/scrape'] = 'true'
+            o['metadata']['annotations'] = annotations
+    return encode_yaml_stream(objects)
+
+kube_metrics = kustomize('./tmp/kube-state-metrics/examples/standard/')
+k8s_yaml(add_scrape_annotation(kube_metrics, 'Service', 'kube-state-metrics'))
+
+# Deploy the k8s-prom-adapter for pushing prometheus metrics into the Kubernetes API to trigger horizontal scaling.
+k8s_yaml('../prometheus-k8s-adapter/prometheus-adapter-configmap.yml')
+k8s_yaml('../tmp/prometheus-k8s-adapter/prometheus-adapter-tls.yml')
+#k8s_resource('cm-adapter-serving-certs:secret')
+k8s_yaml('../tmp/prometheus-k8s-adapter/prometheus-adapter-api.yml')
+k8s_yaml('../tmp/prometheus-k8s-adapter/prometheus-adapter-deployment.yml')
+
+k8s_yaml('../prometheus-k8s-adapter/demo-service-hpa.yml')

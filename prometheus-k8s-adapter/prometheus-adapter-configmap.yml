@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: adapter-config
+data:
+  config.yaml: |
+    rules:
+      - seriesQuery: 'demo_api_request_duration_seconds_count'
+        resources:
+          overrides:
+            namespace:
+              resource: "namespace"
+            job:
+              resource: "deployment"
+        name:
+          matches: "demo_api_request_duration_seconds_count"
+          as: "demo_api_requests"
+        metricsQuery: sum by (<<.GroupBy>>) (rate(<<.Series>>[1m]))
